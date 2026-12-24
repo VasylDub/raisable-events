@@ -46,7 +46,7 @@ function webClaude(F, fdb, me, opt) {
   const link = (bytes, type) => URL.createObjectURL(new Blob([bytes], { type: SHOW.test(type) ? type : 'application/octet-stream' }));
   const fill = (id, u) => { if (typeof document === 'undefined') return; const m = '#file-' + id; document.querySelectorAll('img[src="' + m + '"]').forEach(x => { x.src = u; }); document.querySelectorAll('a[href="' + m + '"]').forEach(x => { x.href = u; x.textContent = 'Open'; }); };
   /* The file is still on its way: without this the link would open the office a second time. */
-  if (typeof document !== 'undefined') document.addEventListener('click', e => { const a = e.target.closest && e.target.closest('a[href^="#file-"]'); if (a) { e.preventDefault(); a.textContent = 'Still loading…'; } }, true);
+  if (typeof document !== 'undefined') document.addEventListener('click', e => { const a = e.target.closest && e.target.closest('a[href^="#file-"]'); if (a) { e.preventDefault(); a.textContent = 'Still loading…'; load(a.getAttribute('href').slice(6)); } }, true);
   const load = async id => { if (going.has(id)) return; going.add(id); try {
     const h = await doc('blobs/' + id).get(); if (!h.exists) return; const { parts, type } = h.data();
     const all = await Promise.all(Array.from({ length: parts }, (_, i) => doc('blobs/' + id + '/parts/' + i).get(LONG))); if (all.some(p => !p.exists)) return;
