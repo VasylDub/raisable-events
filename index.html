@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="same-origin">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' blob: https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' blob: data: https:; connect-src https://*.googleapis.com https://*.firebaseapp.com; frame-src https://*.firebaseapp.com https://accounts.google.com; base-uri 'none'; form-action 'none'">
+<title>Raisable Event OS</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@600;700;800&family=Open+Sans:wght@400;600;700&display=swap">
+<style>
+body{margin:0;font:16px/1.5 'Open Sans',system-ui,sans-serif;color:#14211f;background:#f4f6f5}
+#in{box-sizing:border-box;max-width:26rem;margin:0 auto;padding:22vh 20px 40px}
+#in h1{font:700 1.6rem/1.2 Montserrat,system-ui,sans-serif;margin:0 0 .5rem}
+#in p{margin:0 0 1.25rem}
+#in button,#in label.f{display:inline-block;font:600 1rem/1 'Open Sans',system-ui,sans-serif;color:#fff;background:#1d5c50;border:0;border-radius:8px;padding:14px 20px;cursor:pointer}
+#in button:focus-visible,#in label.f:focus-within{outline:3px solid #cfa767;outline-offset:2px}
+#in button.q{background:none;color:#1d5c50;padding:14px 0;text-decoration:underline}
+#in input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
+#in [role=alert]{color:#9b1c1c;font-weight:600}
+</style>
+</head>
+<body>
+<div id="in"><h1>Raisable Event OS</h1><p id="msg" role="status">Loading…</p><div id="act"></div></div>
+<script src="config.js"></script>
+<script src="adapter.js"></script>
+<script type="module" src="shell.js"></script>
+</body>
+</html>
