@@ -25,15 +25,15 @@ async function writePage(db, html) {
 }
 /* The first load of the data. It adds only what is not there yet and never changes a record that exists. */
 async function writeData(db, seed, tick) {
-  const all = Object.entries(seed); let made = 0, kept = 0, i = 0;
-  for (const [p, d] of all) { if ((await db.doc(p).get()).exists) kept++; else { await db.doc(p).set(d); made++; } if (++i % 10 === 0) tick(i, all.length); }
-  return { made, kept };
+  const all = Object.entries(seed); let made = 0, kept = 0, no = 0, i = 0;
+  for (const [p, d] of all) { try { if ((await db.doc(p).get()).exists) kept++; else { await db.doc(p).set(d); made++; } } catch (e) { /* One record that the rules do not take must not stop the rest. */ if (!e || e.code !== 'invalid_argument') throw e; no++; } if (++i % 10 === 0) tick(i, all.length); }
+  return { made, kept, no };
 }
 
 /* A copy of every record for the owner: the free plan makes no backups. Files are not in it, they are too large for one text file. */
 async function readData(db, tick) {
   const out = {}, take = async p => { const s = await db.collection(p).get(); s.docs.forEach(d => { out[p + '/' + d.id] = d.data(); }); tick(Object.keys(out).length); return s.docs.map(d => d.id); };
-  for (const p of ['crew', 'app', 'members', 'requests', 'year', 'docs', 'mail', 'days', 'private']) await take(p);
+  for (const p of ['crew', 'app', 'members', 'requests', 'prefs', 'year', 'docs', 'mail', 'days', 'private']) await take(p);
   for (const id of new Set([...await take('events'), 'office'])) for (const x of ['tasks', 'people', 'hours', 'files', 'log']) await take('events/' + id + '/' + x);
   for (const id of new Set([...await take('deals'), 'journal'])) for (const x of ['calls', 'log']) await take('deals/' + id + '/' + x);
   return out;
@@ -60,7 +60,7 @@ function setup(db, claude, first) {
   f.onchange = async () => { f.disabled = true; try {
     let done = [];
     for (const x of [...f.files].sort((a, b) => (/\.json$/.test(a.name) ? 0 : 1) - (/\.json$/.test(b.name) ? 0 : 1))) { const t = await x.text();
-      if (/\.json$/.test(x.name)) { const r = await writeData(db, JSON.parse(t), (i, n) => say('Saving the data: ' + i + ' of ' + n)); done.push(r.made + ' records added' + (r.kept ? ', ' + r.kept + ' already there and left as they are' : '')); }
+      if (/\.json$/.test(x.name)) { const r = await writeData(db, JSON.parse(t), (i, n) => say('Saving the data: ' + i + ' of ' + n)); done.push(r.made + ' records added' + (r.kept ? ', ' + r.kept + ' already there and left as they are' : '') + (r.no ? ', ' + r.no + ' refused by the access rules' : '')); }
       else if (/<title>Raisable Event OS<\/title>/.test(t)) { say('Saving the page…'); await writePage(db, t); done.push('the page is saved'); }
       else throw { message: x.name + ' is not the Event OS page' }; }
     clear(); say('Done: ' + done.join('; ') + '.'); btn('Open Event OS', () => location.replace(location.pathname));
@@ -119,7 +119,7 @@ async function main() {
     const l = document.createElement('p'); l.className = 'l'; $('#act').append(l); const a = (t, g) => { const x = btn(t, g, 'q'); l.append(x); };
     a('Forgot password?', async () => { const e = $('#email').value.trim(); if (!e) { $('#email').focus(); return f.err('Enter your email first.'); } f.err(''); try { await reset(H, auth, e); say('If this email has a login, a reset link is on its way. Check spam too.'); } catch (x) { f.err(/invalid-email/.test(x && x.code) ? why(x.code) : /too-many/.test(x && x.code) ? 'Too many attempts. Wait a few minutes.' : 'Not sent. Check your connection and try again.'); } });
     a('Sign in with Google', () => google(f));
-    const n = document.createElement('p'); n.className = 'n'; n.textContent = 'No login yet? Ask your admin.'; $('#act').append(n); $('#email').focus();
+    const n = document.createElement('p'); n.className = 'n'; n.textContent = 'No login yet? Sign in with Google and your admin gets a request to let you in.'; $('#act').append(n); $('#email').focus();
   }
 
   /* The first sign-in with the temporary password. After the change nothing is loaded anew: the sign-in goes on where it stopped. */
@@ -135,10 +135,11 @@ async function main() {
     btn('Sign out', out, 'q'); $(old ? '#next' : '#old').focus();
   }
 
-  /* Signed in, but nobody has let this account in. A confirmed Google address may ask, and the request shows on the admin's Team page. */
+  /* Signed in, but nobody has let this account in. A confirmed Google address may ask, and every admin sees the request in their notifications. */
   async function noAccess(u, db, by) {
     let asked = false; if (by === 'google.com' && u.emailVerified) try { const r = db.doc('requests/' + u.uid); if (!(await r.get()).exists) await r.set({ email: u.email, name: String(u.displayName || '').slice(0, 80), at: iso() }); asked = true; } catch { /* the text below says what to do instead */ }
-    clear(); title('No access yet'); say(asked ? 'You are signed in as ' + u.email + '. Your request is on the admin’s Team page. Tell them, then press “Try again”.' : 'You are signed in as ' + (u.email || 'an account without an address') + '. The request was not saved. Send your admin this email address, or sign in with Google.'); btn('Try again', () => location.reload()); btn('Use another account', out, 'q');
+    clear(); title('No access yet'); say(asked ? 'You are signed in as ' + u.email + '. Your request has gone to the admin. Leave this page open: it opens by itself once they let you in.' : 'You are signed in as ' + (u.email || 'an account without an address') + '. No request was sent. ' + (by === 'google.com' ? 'Check your connection and press “Try again”.' : 'Press “Use another account” and sign in with Google.'));
+    if (asked) db.doc('members/' + u.uid).onSnapshot(s => { if (s.exists && s.data().on === true) location.reload(); }, () => {}); btn('Try again', () => location.reload()); btn('Use another account', out, 'q');
   }
   const stop = (t, text) => { clear(); title(t); say(text); btn('Sign out', out); };
 
@@ -169,8 +170,8 @@ async function main() {
       const html = await readPage(db); if (late()) return;
       if (!html) { if (owner) return setup(db, claude, true); clear(); say('The page is not here yet. The owner has to add it first.', true); return btn('Sign out', out, 'q'); }
       if (owner && !rec) rec = await ownerRec(u, db);
-      /* Once a day is enough to see on the Team page who comes in. */
-      else if (String(rec.seen || '').slice(0, 10) !== iso().slice(0, 10)) db.doc('members/' + u.uid).update({ temp: false, seen: iso() }).catch(() => {});
+      /* The Team page shows who comes in, and emails go to the address used last. */
+      else if (!(Date.now() - Date.parse(rec.seen || '') < 6e5)) db.doc('members/' + u.uid).update({ temp: false, seen: iso() }).catch(() => {});
       if (late()) return; typed = '';
       claude.account = { uid: u.uid, email: u.email || rec.email, owner, rec, password: hasPassword(u), addLogin: (e, p, save) => addLogin(A, H, cfg, e, p, save), reset: e => reset(H, auth, e), change: (a, z) => change(H, auth, a, z), signOut: out }; claude.signOut = out;
       open1 = u.uid; open(html, claude);
