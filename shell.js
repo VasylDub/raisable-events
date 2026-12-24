@@ -1,11 +1,13 @@
-/* The only thing this public site shows is a sign-in button. The page itself, with our letters and working rules,
-   sits in the database behind the same access rules as the data, and loads after sign-in. */
+/* The only thing this public site shows is the sign-in form. The page itself, with our letters and working rules,
+   sits in the database behind the same access rules as the data, and loads after sign-in.
+   Who may come in and what they may open stands in members/{uid}. Only an admin writes it, on the Team page. */
 const V = 'https://www.gstatic.com/firebasejs/13.5.1/', $ = s => document.querySelector(s);
-const say = (t, bad) => { const m = $('#msg'); m.textContent = t; m.setAttribute('role', bad ? 'alert' : 'status'); };
+const say = (t, bad) => { const m = $('#msg'); m.textContent = t; m.hidden = !t; m.setAttribute('role', bad ? 'alert' : 'status'); };
+const title = t => { $('#in h1').textContent = t || 'Raisable Event OS'; };
 const btn = (t, f, c) => { const x = document.createElement('button'); x.type = 'button'; x.textContent = t; if (c) x.className = c; x.onclick = f; $('#act').append(x, ' '); return x; };
-const clear = () => $('#act').replaceChildren(), LIMIT = 'The free daily limit of the database is used up. It starts again at midnight, Pacific time.';
-/* The address changed to #setup in an open tab: the browser does not load the page again by itself. This listener stands before the one of the office. */
-addEventListener('hashchange', e => { if (location.hash === '#setup') { e.stopImmediatePropagation(); location.reload(); } });
+const clear = () => { title(); $('#act').replaceChildren(); }, LIMIT = 'The free daily limit is used up. It starts again at midnight, Pacific time.', NET = 'No connection. Check the internet and try again.';
+/* The address changed to #setup in an open tab: the browser does not load the page again by itself. These listeners stand before those of the office. */
+['popstate', 'hashchange'].forEach(n => addEventListener(n, e => { if (location.hash === '#setup') { e.stopImmediatePropagation(); location.reload(); } }));
 
 /* The page is stored as text in pieces: a record holds up to 1 MB. */
 const PART = 300000;
@@ -31,7 +33,7 @@ async function writeData(db, seed, tick) {
 /* A copy of every record for the owner: the free plan makes no backups. Files are not in it, they are too large for one text file. */
 async function readData(db, tick) {
   const out = {}, take = async p => { const s = await db.collection(p).get(); s.docs.forEach(d => { out[p + '/' + d.id] = d.data(); }); tick(Object.keys(out).length); return s.docs.map(d => d.id); };
-  for (const p of ['crew', 'app', 'year', 'docs', 'mail', 'days', 'private']) await take(p);
+  for (const p of ['crew', 'app', 'members', 'requests', 'year', 'docs', 'mail', 'days', 'private']) await take(p);
   for (const id of new Set([...await take('events'), 'office'])) for (const x of ['tasks', 'people', 'hours', 'files', 'log']) await take('events/' + id + '/' + x);
   for (const id of new Set([...await take('deals'), 'journal'])) for (const x of ['calls', 'log']) await take('deals/' + id + '/' + x);
   return out;
@@ -65,6 +67,36 @@ function setup(db, claude, first) {
   } catch (e) { f.disabled = false; f.value = ''; say('Not saved: ' + (e && e.limit ? 'the free daily limit is used up' : (e && e.message) || 'the connection dropped').replace(/\.?$/, '.') + ' It is safe to pick the files again.', true); } };
 }
 
+/* ---------- accounts ---------- */
+const hasPassword = u => u.providerData.some(p => p.providerId === 'password'), iso = () => new Date().toISOString();
+/* A login for somebody else is made in a second app, so the admin stays signed in here. save(uid) writes the access record with the admin's own rights.
+   Without that record the new account would open nothing, so it goes away again when the record could not be saved. “pending” means it may still arrive: then the account stays. */
+async function addLogin(A, H, cfg, email, password, save) {
+  const app = A.initializeApp(cfg, 'add-person-' + Date.now()), auth = H.initializeAuth(app, { persistence: H.inMemoryPersistence }); let user = null;
+  try { user = (await H.createUserWithEmailAndPassword(auth, email, password)).user; await save(user.uid); return { uid: user.uid }; }
+  catch (e) { const code = (e && e.code) || 'unknown'; if (user && code === 'pending') return { uid: user.uid, pending: true }; if (user) await H.deleteUser(user).catch(() => {}); return { error: code }; }
+  finally { await H.signOut(auth).catch(() => {}); await A.deleteApp(app).catch(() => {}); }
+}
+/* The current password is always asked for again: Firebase wants a fresh sign-in before a change and does not say how fresh. */
+async function change(H, auth, now, next) { const u = auth.currentUser; await H.reauthenticateWithCredential(u, H.EmailAuthProvider.credential(u.email, now)); await H.updatePassword(u, next); }
+/* An unknown address gets no error either, so the text on the screen is always the same. */
+async function reset(H, auth, email) {
+  auth.languageCode = 'en';
+  try { await H.sendPasswordResetEmail(auth, email, { url: location.origin + '/' }); }
+  catch (e) { const c = (e && e.code) || ''; if (c === 'auth/user-not-found') return; if (!/continue-uri/.test(c)) throw e; await H.sendPasswordResetEmail(auth, email); }
+}
+const why = c => /invalid-credential|wrong-password|user-not-found|invalid-login/.test(c) ? 'Wrong email or password. If you used Google last time, sign in with Google.' : /invalid-email/.test(c) ? 'Check the email address.' : /too-many/.test(c) ? 'Too many attempts. Wait a few minutes or reset the password.' : /user-disabled/.test(c) ? 'This login is turned off. Ask your admin.'
+  : /popup-blocked/.test(c) ? 'The browser blocked the Google window. Allow it for this site and try again.' : /different-credential/.test(c) ? 'This address has a password here. Sign in with email and password.' : /operation-not-allowed/.test(c) ? 'Sign-in with a password is not switched on yet. Ask your admin.' : /network|unavailable|slow|offline|pending/.test(c) ? NET : 'Could not sign in. Try again.';
+
+/* ---------- screens ---------- */
+/* A field with a “Show” button when it holds a password. */
+const field = (id, label, auto, type, hint) => { const l = document.createElement('label'), i = document.createElement('input'), w = document.createElement('span'); l.htmlFor = i.id = id; l.textContent = label; l.className = 'i'; i.name = id; i.type = type; i.autocomplete = auto; i.autocapitalize = 'off'; i.spellcheck = false; if (type === 'email') i.inputMode = 'email'; w.className = 'w'; w.append(i);
+  if (type === 'password') { const s = document.createElement('button'); s.type = 'button'; s.className = 'show'; s.textContent = 'Show'; s.setAttribute('aria-label', 'Show ' + label.toLowerCase()); s.onclick = () => { const on = i.type === 'password'; i.type = on ? 'text' : 'password'; s.textContent = on ? 'Hide' : 'Show'; s.setAttribute('aria-label', s.textContent + ' ' + label.toLowerCase()); }; w.append(s); }
+  l.append(w); if (hint) { const h = document.createElement('small'); h.textContent = hint; l.append(h); } return l; };
+/* send returns the text of an error or nothing. While it works the button is off, so nothing goes out twice. */
+const form = (fields, label, busy, send) => { const f = document.createElement('form'), g = document.createElement('button'), e = document.createElement('p'); f.noValidate = true; g.type = 'submit'; g.textContent = label; e.className = 'e'; e.setAttribute('role', 'alert'); e.hidden = true; f.append(...fields, e, g); f.err = t => { e.textContent = t || ''; e.hidden = !t; };
+  f.onsubmit = async ev => { ev.preventDefault(); if (g.disabled) return; f.err(''); g.disabled = true; g.textContent = busy; const t = await send(f); if (t !== true) { g.disabled = false; g.textContent = label; f.err(t); } }; $('#act').append(f); return f; };
+
 async function main() {
   const cfg = window.FB; if (!cfg || !cfg.projectId) return say('This site is not connected to its database yet.', true);
   let A, H, F;
@@ -74,23 +106,80 @@ async function main() {
   let full = 0; const con = console.error; console.error = (...a) => { if (/resource-exhausted/.test(a.map(String).join(' '))) full = Date.now(); con.apply(console, a); };
   /* No copy of the data stays on the computer after sign-out: the store keeps it in memory only. */
   const fdb = F.initializeFirestore(app, { localCache: F.memoryLocalCache(), ignoreUndefinedProperties: true });
-  const signIn = async () => { const p = new H.GoogleAuthProvider(); p.setCustomParameters({ prompt: 'select_account' });
-    if (navigator.standalone) say('If nothing happens after you sign in, open this address in Safari, not from the Home Screen icon.');
-    try { await H.signInWithPopup(auth, p); } catch (e) { if (!/popup-closed|cancelled-popup/.test(e && e.code)) say(/popup-blocked/.test(e && e.code) ? 'The browser blocked the sign-in window. Allow it for this site, or open this address in Safari or Chrome, and try again.' : 'Could not sign in. Try again.', true); } };
-  let open1 = '';
-  H.onAuthStateChanged(auth, async u => {
+  /* The password that was just typed, only until the person has chosen their own. */
+  let typed = '', open1 = '', turn = 0;
+  const out = () => H.signOut(auth).then(() => location.reload(), () => location.reload());
+  const google = async f => { const p = new H.GoogleAuthProvider(); p.setCustomParameters({ prompt: 'select_account' }); f.err(''); if (navigator.standalone) f.err('If nothing happens after you sign in, open this address in Safari, not from the Home Screen icon.');
+    try { await H.signInWithPopup(auth, p); } catch (e) { const c = (e && e.code) || ''; if (!/popup-closed|cancelled-popup/.test(c)) f.err(why(c)); } };
+
+  function login() {
+    clear(); say('');
+    const f = form([field('email', 'Email', 'username', 'email'), field('password', 'Password', 'current-password', 'password')], 'Sign in', 'Signing in…', async () => { const e = $('#email').value.trim(), p = $('#password').value; if (!e || !p) return 'Enter your email and password.';
+      typed = p; try { await H.signInWithEmailAndPassword(auth, e, p); return true; } catch (x) { typed = ''; return why((x && x.code) || ''); } });
+    const l = document.createElement('p'); l.className = 'l'; $('#act').append(l); const a = (t, g) => { const x = btn(t, g, 'q'); l.append(x); };
+    a('Forgot password?', async () => { const e = $('#email').value.trim(); if (!e) { $('#email').focus(); return f.err('Enter your email first.'); } f.err(''); try { await reset(H, auth, e); say('If this email has a login, a reset link is on its way. Check spam too.'); } catch (x) { f.err(/invalid-email/.test(x && x.code) ? why(x.code) : /too-many/.test(x && x.code) ? 'Too many attempts. Wait a few minutes.' : 'Not sent. Check your connection and try again.'); } });
+    a('Sign in with Google', () => google(f));
+    const n = document.createElement('p'); n.className = 'n'; n.textContent = 'No login yet? Ask your admin.'; $('#act').append(n); $('#email').focus();
+  }
+
+  /* The first sign-in with the temporary password. After the change nothing is loaded anew: the sign-in goes on where it stopped. */
+  function choose(u, db, go) {
+    clear(); title('Choose your password'); say('You signed in with a temporary password. Choose your own now. Only you will know it.'); let changed = false; const old = typed;
+    const who = document.createElement('input'); who.type = 'text'; who.autocomplete = 'username'; who.value = u.email || ''; who.hidden = true;
+    form([who, ...(old ? [] : [field('old', 'Temporary password', 'current-password', 'password')]), field('next', 'New password', 'new-password', 'password', 'At least 8 characters')], 'Save and open', 'Saving…', async () => {
+      const now = old || $('#old').value, next = $('#next').value;
+      if (!changed) { if (!now) return 'Enter the temporary password too.'; if (next.length < 8) return 'Use at least 8 characters.'; if (next === now) return 'Choose a different password, not the temporary one.';
+        try { await change(H, auth, now, next); changed = true; typed = ''; } catch (e) { const c = (e && e.code) || ''; return /invalid-credential|wrong-password/.test(c) ? (old ? 'Please sign in again with the temporary password, then choose a new one.' : 'The temporary password is wrong.') : /weak|requirements/.test(c) ? 'This password is too simple. Choose a longer one.' : /too-many/.test(c) ? 'Too many attempts. Wait a few minutes.' : 'Not saved. Check your connection and try again.'; } }
+      try { await db.doc('members/' + u.uid).update({ temp: false }); } catch { return 'The password is changed, but the page could not go on. Press the button again.'; }
+      say('Password saved. Loading…'); go(); return true; });
+    btn('Sign out', out, 'q'); $(old ? '#next' : '#old').focus();
+  }
+
+  /* Signed in, but nobody has let this account in. A confirmed Google address may ask, and the request shows on the admin's Team page. */
+  async function noAccess(u, db, by) {
+    let asked = false; if (by === 'google.com' && u.emailVerified) try { const r = db.doc('requests/' + u.uid); if (!(await r.get()).exists) await r.set({ email: u.email, name: String(u.displayName || '').slice(0, 80), at: iso() }); asked = true; } catch { /* the text below says what to do instead */ }
+    clear(); title('No access yet'); say(asked ? 'You are signed in as ' + u.email + '. Your request is on the admin’s Team page. Tell them, then press “Try again”.' : 'You are signed in as ' + (u.email || 'an account without an address') + '. The request was not saved. Send your admin this email address, or sign in with Google.'); btn('Try again', () => location.reload()); btn('Use another account', out, 'q');
+  }
+  const stop = (t, text) => { clear(); title(t); say(text); btn('Sign out', out); };
+
+  /* The owner needs no invitation. The first time, the owner's account is tied to their card on the team list. */
+  async function ownerRec(u, db) {
+    const crew = (await db.collection('crew').get()).docs.map(d => ({ ...d.data(), id: d.id })), R = await db.doc('app/roles').get(), lead = R.exists ? ((R.data().lead || {}).who || '') : '', away = R.exists && (R.data().lead || {}).until, name = u.displayName || String(u.email || '').split('@')[0];
+    /* First the card tied to this account, then the head manager's, unless that role is only lent out, then the one picked in the old list. A card that belongs to another account is never taken. */
+    const old = await db.doc('data/users/' + u.uid + '/me').get(), picked = old.exists ? old.data().member || '' : '', free = id => crew.find(m => m.id === id && !m.uid);
+    let card = crew.find(m => m.uid === u.uid) || (!away && free(lead)) || free(picked) || free(lead);
+    if (!card) { card = { id: 'm-' + Date.now().toString(36), name }; await db.doc('crew/' + card.id).set({ name, contact: '', active: true, ord: 1 }); }
+    const rec = { email: String(u.email || '').toLowerCase(), name: card.name || name, crew: card.id, level: 'admin', on: true, temp: false, seen: iso(), at: iso(), by: u.uid }; await db.doc('members/' + u.uid).set(rec); await db.doc('requests/' + u.uid).delete().catch(() => {}); return rec;
+  }
+
+  async function enter(u) {
+    const my = ++turn, late = () => my !== turn; clear(); say('Loading…');
+    const claude = webClaude(F, fdb, { uid: u.uid }, { limit: () => Date.now() - full < 180000 }), db = await claude.use('db');
+    try {
+      const by = (await u.getIdTokenResult()).signInProvider, [owner, m] = await Promise.all([claude.use('user').then(x => x.isOwner()), db.doc('members/' + u.uid).get()]); if (late()) return;
+      let rec = m.exists ? m.data() : null;
+      if (owner && location.hash === '#setup') return setup(db, claude, !(await db.doc('sys/page').get()).exists);
+      if (!owner) {
+        if (!rec) return await noAccess(u, db, by);
+        if (rec.on !== true) return stop('Your access is off', 'Ask your admin if this is a mistake.');
+        if (rec.via && rec.via !== by) return stop('Sign in with Google', 'This address was let in with its Google account. Sign out and press “Sign in with Google”.');
+        /* A person who came in with Google has no temporary password to replace. */
+        if (rec.temp === true) { if (hasPassword(u) && by === 'password' && !u.emailVerified) return choose(u, db, () => enter(u)); await db.doc('members/' + u.uid).update({ temp: false }); rec.temp = false; }
+      }
+      const html = await readPage(db); if (late()) return;
+      if (!html) { if (owner) return setup(db, claude, true); clear(); say('The page is not here yet. The owner has to add it first.', true); return btn('Sign out', out, 'q'); }
+      if (owner && !rec) rec = await ownerRec(u, db);
+      /* Once a day is enough to see on the Team page who comes in. */
+      else if (String(rec.seen || '').slice(0, 10) !== iso().slice(0, 10)) db.doc('members/' + u.uid).update({ temp: false, seen: iso() }).catch(() => {});
+      if (late()) return; typed = '';
+      claude.account = { uid: u.uid, email: u.email || rec.email, owner, rec, password: hasPassword(u), addLogin: (e, p, save) => addLogin(A, H, cfg, e, p, save), reset: e => reset(H, auth, e), change: (a, z) => change(H, auth, a, z), signOut: out }; claude.signOut = out;
+      open1 = u.uid; open(html, claude);
+    } catch (e) { if (late()) return; clear(); say(e && (e.limit || e.code === 'resource_exhausted') ? LIMIT : 'Could not load the data. Check your connection and try again.', true); btn('Try again', () => location.reload()); btn('Sign out', out, 'q'); }
+  }
+  H.onAuthStateChanged(auth, u => {
     /* Signed out, or another account came in through a second tab: nothing of the first one may stay on the screen. */
     if (open1) { if (!u || u.uid !== open1) location.reload(); return; }
-    clear(); if (!u) { say('The internal office of our team. Sign in with the Google address you gave the head manager.'); btn('Sign in with Google', signIn); return; }
-    const out = () => H.signOut(auth).then(() => location.reload());
-    say('Loading…');
-    const claude = webClaude(F, fdb, { uid: u.uid }, { limit: () => Date.now() - full < 180000 }), db = await claude.use('db'); claude.signOut = out;
-    try {
-      const own = await (await claude.use('user')).isOwner(), html = await readPage(db);
-      if (own && (!html || location.hash === '#setup')) return setup(db, claude, !html);
-      if (!html) { say('The page is not here yet. The owner has to add it first.', true); return btn('Sign out', out, 'q'); }
-      open1 = u.uid; open(html, claude);
-    } catch (e) { const no = e && e.code === 'invalid_argument'; say(no ? (u.email || 'This account') + ' has no access yet. Ask the head manager to add this address.' : e && (e.limit || e.code === 'resource_exhausted') ? LIMIT : 'Could not load the data. Check your connection and try again.', true); btn('Try again', () => location.reload()); btn(no ? 'Use another account' : 'Sign out', out, 'q'); }
+    if (u) enter(u); else { turn++; login(); }
   });
 }
 main();

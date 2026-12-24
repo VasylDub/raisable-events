@@ -1,5 +1,5 @@
 /* The page was written for the store inside Claude. This file gives it the same store on our own site:
-   Google sign-in, Firestore for the data, and files kept in Firestore in pieces, so no paid plan is needed.
+   Firestore for the data, and files kept in Firestore in pieces, so no paid plan is needed.
    F holds the Firebase functions, so test pages can pass their own. */
 function webClaude(F, fdb, me, opt) {
   opt = opt || {};
@@ -70,7 +70,7 @@ function webClaude(F, fdb, me, opt) {
 
   /* ---------- who is here ---------- */
   /* Only the owner may read this record, so a refusal is the answer. */
-  let own; const user = { id: async () => me.uid, isOwner: () => (own = own || doc('private/owner').get().then(() => true, e => { if (e.code === 'invalid_argument') return false; own = null; throw e; })), canEdit: async () => true, can: async () => true };
+  let own; const user = { id: async () => me.uid, isOwner: () => (own = own || doc('owner/me').get().then(() => true, e => { if (e.code === 'invalid_argument') return false; own = null; throw e; })), canEdit: async () => true, can: async () => true };
   const ns = { db: { doc, collection }, user, assets };
   return { web: true, use: async n => ns[n] || null };
 }
