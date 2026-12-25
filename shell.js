@@ -79,11 +79,19 @@ async function addLogin(A, H, cfg, email, password, save) {
 }
 /* The current password is always asked for again: Firebase wants a fresh sign-in before a change and does not say how fresh. */
 async function change(H, auth, now, next) { const u = auth.currentUser; await H.reauthenticateWithCredential(u, H.EmailAuthProvider.credential(u.email, now)); await H.updatePassword(u, next); }
-/* An unknown address gets no error either, so the text on the screen is always the same. */
+/* Our own sender (mailer/Code.gs) emails the link: its emails arrive, while Gmail puts those of Firebase into spam. True when it took the request. */
+async function bySender(email) {
+  if (!window.SENDER) return false; const c = new AbortController(), t = setTimeout(() => c.abort(), 25000);
+  /* Plain text, so the browser asks no permission first: the script could not answer that question. */
+  try { return (await (await fetch(window.SENDER, { method: 'POST', body: JSON.stringify({ email }), credentials: 'omit', signal: c.signal })).json()).ok === true; } catch { return false; } finally { clearTimeout(t); }
+}
+/* When the sender is busy or does not answer, Firebase sends the link itself. True: from our sender, false: from Firebase.
+   An unknown address gets no error either way, so the text on the screen does not give it away. */
 async function reset(H, auth, email) {
-  auth.languageCode = 'en';
+  if (await bySender(email)) return true; auth.languageCode = 'en';
   try { await H.sendPasswordResetEmail(auth, email, { url: location.origin + '/' }); }
-  catch (e) { const c = (e && e.code) || ''; if (c === 'auth/user-not-found') return; if (!/continue-uri/.test(c)) throw e; await H.sendPasswordResetEmail(auth, email); }
+  catch (e) { const c = (e && e.code) || ''; if (c === 'auth/user-not-found') return false; if (!/continue-uri/.test(c)) throw e; await H.sendPasswordResetEmail(auth, email); }
+  return false;
 }
 const why = c => /invalid-credential|wrong-password|user-not-found|invalid-login/.test(c) ? 'Wrong email or password. If you used Google last time, sign in with Google.' : /invalid-email/.test(c) ? 'Check the email address.' : /too-many/.test(c) ? 'Too many attempts. Wait a few minutes or reset the password.' : /user-disabled/.test(c) ? 'This login is turned off. Ask your admin.'
   : /popup-blocked/.test(c) ? 'The browser blocked the Google window. Allow it for this site and try again.' : /different-credential/.test(c) ? 'This address has a password here. Sign in with email and password.' : /operation-not-allowed/.test(c) ? 'Sign-in with a password is not switched on yet. Ask your admin.' : /network|unavailable|slow|offline|pending/.test(c) ? NET : 'Could not sign in. Try again.';
@@ -117,7 +125,9 @@ async function main() {
     const f = form([field('email', 'Email', 'username', 'email'), field('password', 'Password', 'current-password', 'password')], 'Sign in', 'Signing in…', async () => { const e = $('#email').value.trim(), p = $('#password').value; if (!e || !p) return 'Enter your email and password.';
       typed = p; try { await H.signInWithEmailAndPassword(auth, e, p); return true; } catch (x) { typed = ''; return why((x && x.code) || ''); } });
     const l = document.createElement('p'); l.className = 'l'; $('#act').append(l); const a = (t, g) => { const x = btn(t, g, 'q'); l.append(x); };
-    a('Forgot password?', async () => { const e = $('#email').value.trim(); if (!e) { $('#email').focus(); return f.err('Enter your email first.'); } f.err(''); try { await reset(H, auth, e); say('If this email has a login, a reset link is on its way. Check spam too.'); } catch (x) { f.err(/invalid-email/.test(x && x.code) ? why(x.code) : /too-many/.test(x && x.code) ? 'Too many attempts. Wait a few minutes.' : 'Not sent. Check your connection and try again.'); } });
+    let busy = false; a('Forgot password?', async () => { const e = $('#email').value.trim(); if (busy) return; if (!e) { $('#email').focus(); return f.err('Enter your email first.'); } f.err(''); busy = true; say('Sending…');
+      /* It takes some seconds. If the person has signed in meanwhile, the text on the screen is no longer ours. */
+      try { const own = await reset(H, auth, e); if (f.isConnected) say(own ? 'If this email has access, a message from us arrives within a minute or two. Nothing there? Ask your admin.' : 'If this email has a login, a reset link is on its way. Look in Spam too: Gmail often puts it there.'); } catch (x) { if (!f.isConnected) return; say(''); f.err(/invalid-email/.test(x && x.code) ? why(x.code) : /too-many/.test(x && x.code) ? 'Too many attempts. Wait a few minutes.' : 'Not sent. Check your connection and try again.'); } finally { busy = false; } });
     a('Sign in with Google', () => google(f));
     const n = document.createElement('p'); n.className = 'n'; n.textContent = 'No login yet? Sign in with Google and your admin gets a request to let you in.'; $('#act').append(n); $('#email').focus();
   }
