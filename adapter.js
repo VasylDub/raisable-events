@@ -35,6 +35,11 @@ function webClaude(F, fdb, me, opt) {
       get: () => run(async () => many(await F.getDocsFromServer(q()))), onSnapshot: (f, err) => listen(q(), many, f, err) }; };
     return { ...Q([]), doc: id => doc(path + '/' + id) }; };
 
+  /* Several records at once: all of them or none. First it reads the records in paths from the server and gives them to make, which answers with the writes or throws, and then nothing is written.
+     Unlike a single write it never waits in a queue: without an answer the person hears that it is not saved, and the same call again must recognise its own work. */
+  const commit = (paths, make) => { online(); return timed(hold(F.runTransaction(fdb, async tx => { const got = []; for (const p of paths) got.push(one(await tx.get(F.doc(fdb, p))));
+    for (const w of make(got)) { const ref = F.doc(fdb, w.path); if (w.op === 'delete') tx.delete(ref); else if (w.op === 'set') tx.set(ref, w.data); else { const a = fields(w.data, []).flatMap(([p, v]) => [new F.FieldPath(...p), v]); if (a.length) tx.update(ref, ...a); } } })), WAIT, 'slow').catch(bad); };
+
   /* ---------- files ---------- */
   const MAX = 8 * 1048576, PART = 900000, seen = new Map(), going = new Set(), no = m => { throw { code: 'unsupported_type', message: m }; };
   const SHOW = /^(image\/(png|jpeg|gif|webp|avif|svg\+xml)|application\/pdf)$/;
@@ -71,6 +76,6 @@ function webClaude(F, fdb, me, opt) {
   /* ---------- who is here ---------- */
   /* Only the owner may read this record, so a refusal is the answer. */
   let own; const user = { id: async () => me.uid, isOwner: () => (own = own || doc('owner/me').get().then(() => true, e => { if (e.code === 'invalid_argument') return false; own = null; throw e; })), canEdit: async () => true, can: async () => true };
-  const ns = { db: { doc, collection }, user, assets };
+  const ns = { db: { doc, collection, commit }, user, assets };
   return { web: true, use: async n => ns[n] || null };
 }

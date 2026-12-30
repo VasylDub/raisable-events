@@ -34,7 +34,7 @@ async function writeData(db, seed, tick) {
 async function readData(db, tick) {
   const out = {}, take = async p => { const s = await db.collection(p).get(); s.docs.forEach(d => { out[p + '/' + d.id] = d.data(); }); tick(Object.keys(out).length); return s.docs.map(d => d.id); };
   for (const p of ['crew', 'app', 'members', 'requests', 'prefs', 'year', 'docs', 'mail', 'days', 'private']) await take(p);
-  for (const id of new Set([...await take('events'), 'office'])) for (const x of ['tasks', 'people', 'hours', 'files', 'log']) await take('events/' + id + '/' + x);
+  for (const id of new Set([...await take('events'), 'office'])) for (const x of ['tasks', 'records', 'people', 'hours', 'files', 'log']) await take('events/' + id + '/' + x);
   for (const id of new Set([...await take('deals'), 'journal'])) for (const x of ['calls', 'log']) await take('deals/' + id + '/' + x);
   return out;
 }
